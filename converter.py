@@ -17,6 +17,7 @@ import requests
 from urllib3.util.retry import Retry
 from requests.adapters import HTTPAdapter
 import time
+from ui_helpers import format_free_space, format_progress
 
 class URLConverter:
     def __init__(self, root):
@@ -212,15 +213,17 @@ class URLConverter:
         progress_bg.pack(fill=tk.X, pady=(5, 0))
         
         # Progress bar fill
-        progress_fill = tk.Frame(progress_bg, bg=self.colors['accent'], height=8)
-        progress_fill.pack(side=tk.LEFT, fill=tk.Y, padx=2, pady=2)
-        
+        self.storage_fill = tk.Frame(progress_bg, bg=self.colors['accent'], height=8)
+
         # Storage info
-        storage_label = tk.Label(progress_frame, text="60 GB free", 
-                                font=('Segoe UI', 10), 
+        self.storage_label = tk.Label(progress_frame, text="",
+                                font=('Segoe UI', 10),
                                 bg=self.colors['secondary'], fg=self.colors['text2'])
-        storage_label.pack(anchor=tk.W, pady=(5, 0))
-        
+        self.storage_label.pack(anchor=tk.W, pady=(5, 0))
+
+        # Refresh free space whenever the output folder changes
+        self.output_path.trace_add('write', lambda *args: self.update_storage_info())
+
         # Credits
         credits_label = tk.Label(header_content, text="Created by Mert Aydıngüneş", 
                                 font=('Segoe UI', 9), 
@@ -753,7 +756,20 @@ Created by Mert Aydıngüneş
             self.path_display.config(text=display_text)
         else:
             self.path_display.config(text="📂 Downloads")
-    
+
+    def update_storage_info(self):
+        """Show real free space of the output folder in the header"""
+        try:
+            usage = shutil.disk_usage(self.output_path.get())
+        except (OSError, ValueError):
+            self.storage_label.config(text="")
+            self.storage_fill.place_forget()
+            return
+        self.storage_label.config(text=format_free_space(usage.free))
+        used_fraction = usage.used / usage.total if usage.total else 0
+        self.storage_fill.place(x=2, y=2, relheight=1, height=-4,
+                                relwidth=used_fraction, width=-4)
+
     def load_config(self):
         """Load saved configuration from file"""
         try:
@@ -777,6 +793,10 @@ Created by Mert Aydıngüneş
         except Exception as e:
             print(f"Error saving config: {e}")
     
+    def run_on_ui(self, func, *args, **kwargs):
+        """Schedule a widget update on the Tk main thread"""
+        self.root.after(0, lambda: func(*args, **kwargs))
+
     def log_message(self, message):
         self.log_text.insert(tk.END, f"{message}\n")
         self.log_text.see(tk.END)
@@ -798,34 +818,56 @@ Created by Mert Aydıngüneş
         # Start download in a separate thread
         self.is_downloading = True
         self.download_btn.config(state="disabled")
-        self.progress.start()
-        self.status_label.config(text="Downloading...")
-        
+        self.set_progress(None, "Downloading...")
+
         thread = threading.Thread(target=self.download_video)
         thread.daemon = True
         thread.start()
     
+    def set_progress(self, percent, text):
+        """Update progress bar and status label (main thread only)"""
+        if percent is None:
+            if str(self.progress.cget('mode')) != 'indeterminate':
+                self.progress.config(mode='indeterminate')
+                self.progress.start()
+        else:
+            if str(self.progress.cget('mode')) != 'determinate':
+                self.progress.stop()
+                self.progress.config(mode='determinate', maximum=100)
+            self.progress['value'] = percent
+        if text:
+            self.status_label.config(text=text)
+
+    def reset_progress(self):
+        """Stop the progress bar and reset it to 0 (main thread only)"""
+        self.progress.stop()
+        self.progress.config(mode='determinate', maximum=100)
+        self.progress['value'] = 0
+
     def progress_hook(self, d):
-        """Progress callback for yt-dlp downloads"""
+        """Progress callback for yt-dlp downloads (runs on worker thread)"""
+        if d['status'] in ('downloading', 'finished'):
+            percent, text = format_progress(d)
+            self.run_on_ui(self.set_progress, percent, text)
         if d['status'] == 'downloading':
             if 'total_bytes' in d:
                 percent = (d['downloaded_bytes'] / d['total_bytes']) * 100
                 speed = d.get('speed', 0)
                 if speed:
                     speed_mb = speed / (1024 * 1024)
-                    self.log_message(f"📥 Downloading: {percent:.1f}% - {speed_mb:.2f} MB/s")
+                    self.run_on_ui(self.log_message, f"📥 Downloading: {percent:.1f}% - {speed_mb:.2f} MB/s")
                 else:
-                    self.log_message(f"📥 Downloading: {percent:.1f}%")
+                    self.run_on_ui(self.log_message, f"📥 Downloading: {percent:.1f}%")
             elif 'total_bytes_estimate' in d:
                 percent = (d['downloaded_bytes'] / d['total_bytes_estimate']) * 100
                 speed = d.get('speed', 0)
                 if speed:
                     speed_mb = speed / (1024 * 1024)
-                    self.log_message(f"📥 Downloading: ~{percent:.1f}% - {speed_mb:.2f} MB/s")
+                    self.run_on_ui(self.log_message, f"📥 Downloading: ~{percent:.1f}% - {speed_mb:.2f} MB/s")
                 else:
-                    self.log_message(f"📥 Downloading: ~{percent:.1f}%")
+                    self.run_on_ui(self.log_message, f"📥 Downloading: ~{percent:.1f}%")
         elif d['status'] == 'finished':
-            self.log_message("✅ Download finished, processing...")
+            self.run_on_ui(self.log_message, "✅ Download finished, processing...")
 
     def download_video(self):
         try:
@@ -900,8 +942,8 @@ Created by Mert Aydıngüneş
                 try:
                     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                         # Get video info first
-                        self.log_message("🔍 Getting video information...")
-                        self.status_label.config(text="Analyzing video data...")
+                        self.run_on_ui(self.log_message, "🔍 Getting video information...")
+                        self.run_on_ui(self.status_label.config, text="Analyzing video data...")
                         
                         info = ydl.extract_info(url, download=False)
                         title = info.get('title', 'Unknown')
@@ -911,23 +953,23 @@ Created by Mert Aydıngüneş
                         upload_date = info.get('upload_date', 'Unknown')
                         
                         # Display video info
-                        self.display_video_info(info)
+                        self.run_on_ui(self.display_video_info, info)
                         
-                        self.log_message(f"📹 Title: {title}")
-                        self.log_message(f"👤 Uploader: {uploader}")
-                        self.log_message(f"⏱️ Duration: {duration // 60}:{duration % 60:02d}")
-                        self.log_message(f"👀 Views: {view_count:,}")
-                        self.log_message(f"📅 Upload Date: {upload_date}")
-                        self.log_message(f"🎯 Quality: {quality.upper()}")
+                        self.run_on_ui(self.log_message, f"📹 Title: {title}")
+                        self.run_on_ui(self.log_message, f"👤 Uploader: {uploader}")
+                        self.run_on_ui(self.log_message, f"⏱️ Duration: {duration // 60}:{duration % 60:02d}")
+                        self.run_on_ui(self.log_message, f"👀 Views: {view_count:,}")
+                        self.run_on_ui(self.log_message, f"📅 Upload Date: {upload_date}")
+                        self.run_on_ui(self.log_message, f"🎯 Quality: {quality.upper()}")
                         
                         # Start download
-                        self.log_message("🚀 Starting download...")
-                        self.status_label.config(text="Downloading...")
+                        self.run_on_ui(self.log_message, "🚀 Starting download...")
+                        self.run_on_ui(self.status_label.config, text="Downloading...")
                         
                         ydl.download([url])
                         
-                    self.log_message("✅ Download completed successfully!")
-                    self.status_label.config(text="Download completed!")
+                    self.run_on_ui(self.log_message, "✅ Download completed successfully!")
+                    self.run_on_ui(self.status_label.config, text="Download completed!")
                     break  # Success, exit retry loop
                     
                 except Exception as e:
@@ -937,9 +979,9 @@ Created by Mert Aydıngüneş
                     # Check for SSL or connection errors
                     if any(keyword in error_str for keyword in ['ssl', 'session', 'connection', 'timeout', 'network']):
                         if retry_count < max_retries:
-                            self.log_message(f"⚠️ Connection error (attempt {retry_count}/{max_retries}): {str(e)}")
-                            self.log_message(f"🔄 Retrying in {retry_count * 2} seconds...")
-                            self.status_label.config(text=f"Retrying... ({retry_count}/{max_retries})")
+                            self.run_on_ui(self.log_message, f"⚠️ Connection error (attempt {retry_count}/{max_retries}): {str(e)}")
+                            self.run_on_ui(self.log_message, f"🔄 Retrying in {retry_count * 2} seconds...")
+                            self.run_on_ui(self.status_label.config, text=f"Retrying... ({retry_count}/{max_retries})")
                             
                             # Wait before retry
                             time.sleep(retry_count * 2)
@@ -972,14 +1014,14 @@ Created by Mert Aydıngüneş
             else:
                 error_msg = f"❌ Error: {str(e)}\n\n🔧 Genel çözüm önerileri:\n• Programı yeniden başlatın\n• URL'nin doğru olduğundan emin olun\n• İnternet bağlantınızı kontrol edin"
             
-            self.log_message(error_msg)
-            self.status_label.config(text="Download failed!")
-            messagebox.showerror("Download Error", error_msg)
+            self.run_on_ui(self.log_message, error_msg)
+            self.run_on_ui(self.status_label.config, text="Download failed!")
+            self.run_on_ui(messagebox.showerror, "Download Error", error_msg)
             
         finally:
             self.is_downloading = False
-            self.download_btn.config(state="normal")
-            self.progress.stop()
+            self.run_on_ui(self.download_btn.config, state="normal")
+            self.run_on_ui(self.reset_progress)
     
     def display_video_info(self, info):
         """Display modern video information in the preview panel"""
