@@ -1,5 +1,7 @@
 
+import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk, messagebox, filedialog
 import yt_dlp
 import os
@@ -19,12 +21,36 @@ from requests.adapters import HTTPAdapter
 import time
 from ui_helpers import format_free_space, format_progress
 
+class FlatButton(tk.Label):
+    """Label-based button: tk.Button ignores background colours on macOS."""
+
+    def __init__(self, parent, text, command, bg, fg, hover, font, padx=16, pady=10):
+        super().__init__(parent, text=text, bg=bg, fg=fg, font=font, padx=padx, pady=pady, cursor="hand2")
+        self._command, self._bg, self._fg, self._hover, self._enabled = command, bg, fg, hover, True
+        self.bind("<Button-1>", lambda e: self._enabled and self._command())
+        self.bind("<Enter>", lambda e: self._enabled and tk.Label.configure(self, bg=self._hover))
+        self.bind("<Leave>", lambda e: tk.Label.configure(self, bg=self._bg))
+
+    def set_colors(self, bg, fg, hover):
+        self._bg, self._fg, self._hover = bg, fg, hover
+        tk.Label.configure(self, bg=bg, fg=fg)
+
+    def configure(self, cnf=None, **kw):
+        state = kw.pop("state", None)
+        if state is not None:
+            self._enabled = state != "disabled"
+            kw.update(fg=self._fg if self._enabled else "#6B7280", cursor="hand2" if self._enabled else "arrow")
+        return tk.Label.configure(self, cnf, **kw)
+
+    config = configure
+
+
 class URLConverter:
     def __init__(self, root):
         self.root = root
-        self.root.title("🎬 All Video Downloader")
-        self.root.geometry("1400x1000")
-        self.root.minsize(1200, 800)
+        self.root.title("All Video Downloader")
+        self.root.geometry("1180x820")
+        self.root.minsize(980, 720)
         self.root.resizable(True, True)
         
         # FFmpeg path
@@ -34,26 +60,17 @@ class URLConverter:
         # Config file path
         self.config_file = os.path.join(os.path.expanduser("~"), ".urlconverter_config.json")
         
-        # Modern Glassmorphic color scheme
+        # Neutral dark theme
         self.colors = {
-            'primary': '#1E1E2E',      # Dark purple
-            'secondary': '#2D2D44',    # Medium purple
-            'accent': '#6366F1',       # Indigo
-            'accent2': '#8B5CF6',      # Purple
-            'accent3': '#06B6D4',      # Cyan
-            'accent4': '#10B981',      # Emerald
-            'success': '#10B981',      # Emerald
-            'warning': '#F59E0B',      # Amber
-            'error': '#EF4444',        # Red
-            'text': '#F8FAFC',         # Light gray
-            'text2': '#CBD5E1',        # Medium gray
-            'bg': '#0F0F23',           # Very dark purple
-            'glass': 'rgba(255, 255, 255, 0.1)',  # Glass effect
-            'glass_dark': 'rgba(0, 0, 0, 0.2)',   # Dark glass
-            'border': 'rgba(255, 255, 255, 0.2)', # Glass border
-            'shadow': 'rgba(0, 0, 0, 0.3)'        # Shadow
+            'bg': '#111317', 'surface': '#1A1D23', 'field': '#22262E', 'border': '#2C313A',
+            'text': '#E8EAED', 'text2': '#9AA0A6', 'text3': '#6B7280',
+            'accent': '#3B82F6', 'accent_hover': '#2563EB',
+            'success': '#22C55E', 'warning': '#F59E0B', 'error': '#EF4444',
+            'primary': '#22262E', 'secondary': '#1A1D23',  # used by dialogs
         }
-        
+        self.font_family = tkfont.nametofont("TkDefaultFont").actual("family")
+        self.mono = ("Menlo", 11) if sys.platform == "darwin" else ("Consolas", 10)
+
         # Configure root window
         self.root.configure(bg=self.colors['bg'])
         
@@ -71,385 +88,151 @@ class URLConverter:
         # FFmpeg kontrolünü arka planda yap
         threading.Thread(target=self.check_ffmpeg_background, daemon=True).start()
         
+    def font(self, size, weight="normal"):
+        return (self.font_family, size, weight)
+
     def setup_ui(self):
-        # Configure styles
         self.setup_styles()
-        
-        # Main container
-        main_container = tk.Frame(self.root, bg=self.colors['bg'])
-        main_container.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
-        
-        # Header section
-        self.create_header(main_container)
-        
-        # Main content area with proper scaling
-        content_frame = tk.Frame(main_container, bg=self.colors['bg'])
-        content_frame.pack(fill=tk.BOTH, expand=True, pady=(20, 0))
-        
-        # Configure grid weights for proper scaling
-        content_frame.columnconfigure(0, weight=1)
-        content_frame.columnconfigure(1, weight=1)
-        content_frame.rowconfigure(0, weight=1)
-        
-        # Left panel (inputs)
-        left_panel = self.create_left_panel(content_frame)
-        left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        
-        # Right panel (preview and logs)
-        right_panel = self.create_right_panel(content_frame)
-        right_panel.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
-        
-        # Set default output path
+        main = tk.Frame(self.root, bg=self.colors['bg'])
+        main.pack(fill=tk.BOTH, expand=True, padx=24, pady=20)
+        self.create_header(main)
+        content = tk.Frame(main, bg=self.colors['bg'])
+        content.pack(fill=tk.BOTH, expand=True, pady=(16, 0))
+        content.columnconfigure(0, weight=5, uniform="col")
+        content.columnconfigure(1, weight=6, uniform="col")
+        content.rowconfigure(0, weight=1)
+        self.create_left_panel(content).grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        self.create_right_panel(content).grid(row=0, column=1, sticky="nsew", padx=(8, 0))
         self.output_path.set(os.path.join(os.path.expanduser("~"), "Downloads"))
-        # Update path display
-        self.update_path_display()
-    
+
     def setup_styles(self):
-        """Configure modern glassmorphic styles for the application"""
         style = ttk.Style()
         style.theme_use('clam')
-        
-        # Configure modern button styles
-        style.configure('Modern.TButton',
-                       background=self.colors['accent'],
-                       foreground='white',
-                       font=('Segoe UI', 11, 'bold'),
-                       padding=(20, 12),
-                       borderwidth=0,
-                       relief='flat')
-        
-        style.map('Modern.TButton',
-                 background=[('active', self.colors['accent2']),
-                           ('pressed', self.colors['accent3'])])
-        
-        # Configure glass entry styles
-        style.configure('Glass.TEntry',
-                       fieldbackground=self.colors['secondary'],
-                       foreground=self.colors['text'],
-                       borderwidth=1,
-                       relief='solid',
-                       font=('Segoe UI', 11))
-        
-        # Configure modern label styles
-        style.configure('Title.TLabel',
-                       background=self.colors['bg'],
-                       foreground=self.colors['text'],
-                       font=('Segoe UI', 24, 'bold'))
-        
-        style.configure('Subtitle.TLabel',
-                       background=self.colors['bg'],
-                       foreground=self.colors['text2'],
-                       font=('Segoe UI', 12))
-        
-        style.configure('Info.TLabel',
-                       background=self.colors['bg'],
-                       foreground=self.colors['text'],
-                       font=('Segoe UI', 10))
-        
-        style.configure('Card.TLabel',
-                       background=self.colors['secondary'],
-                       foreground=self.colors['text'],
-                       font=('Segoe UI', 11, 'bold'))
-    
+        c = self.colors
+        style.configure('Accent.Horizontal.TProgressbar', troughcolor=c['field'], background=c['accent'],
+                        bordercolor=c['field'], lightcolor=c['accent'], darkcolor=c['accent'], thickness=8)
+        style.configure('Dark.Vertical.TScrollbar', troughcolor=c['field'], background=c['border'],
+                        bordercolor=c['field'], arrowcolor=c['text2'], lightcolor=c['border'], darkcolor=c['border'])
+        style.map('Dark.Vertical.TScrollbar', background=[('active', c['text3'])])
+
+    def card(self, parent, title, expand=False):
+        """Surface panel with a small caption; returns the inner frame (its first child is the caption)."""
+        c = self.colors
+        outer = tk.Frame(parent, bg=c['surface'], highlightthickness=1, highlightbackground=c['border'])
+        outer.pack(fill=tk.BOTH if expand else tk.X, expand=expand, pady=(0, 12))
+        inner = tk.Frame(outer, bg=c['surface'])
+        inner.pack(fill=tk.BOTH, expand=True, padx=16, pady=14)
+        tk.Label(inner, text=title.upper(), font=self.font(10, 'bold'),
+                 bg=c['surface'], fg=c['text2']).pack(anchor=tk.W, pady=(0, 8))
+        return inner
+
+    def entry(self, parent, var):
+        c = self.colors
+        return tk.Entry(parent, textvariable=var, font=self.font(13), bg=c['field'], fg=c['text'],
+                        insertbackground=c['text'], relief='flat', bd=0, highlightthickness=1,
+                        highlightbackground=c['border'], highlightcolor=c['accent'])
+
+    def text_area(self, parent, height=None):
+        c = self.colors
+        kw = {'height': height} if height else {}
+        return tk.Text(parent, wrap=tk.WORD, bg=c['field'], fg=c['text'], font=self.mono, relief='flat', bd=0,
+                       padx=10, pady=8, highlightthickness=0, insertbackground=c['text'], **kw)
+
+    def choice_button(self, parent, text, command):
+        c = self.colors
+        return FlatButton(parent, text, command, c['field'], c['text2'], c['border'], self.font(12), padx=10, pady=9)
+
+    def mark_selected(self, buttons, selected):
+        c = self.colors
+        for key, button in buttons.items():
+            if key == selected:
+                button.set_colors(c['accent'], 'white', c['accent_hover'])
+            else:
+                button.set_colors(c['field'], c['text2'], c['border'])
+
     def create_header(self, parent):
-        """Create the modern header section with glassmorphic design"""
-        # Main header card
-        header_card = tk.Frame(parent, bg=self.colors['secondary'], relief='flat', bd=0)
-        header_card.pack(fill=tk.X, pady=(0, 20))
-        
-        # Add rounded corners effect with padding
-        header_content = tk.Frame(header_card, bg=self.colors['secondary'])
-        header_content.pack(fill=tk.X, padx=20, pady=20)
-        
-        # Title and icon row
-        title_row = tk.Frame(header_content, bg=self.colors['secondary'])
-        title_row.pack(fill=tk.X)
-        
-        # Icon
-        icon_label = tk.Label(title_row, text="🎬", font=('Segoe UI', 20), 
-                             bg=self.colors['secondary'], fg=self.colors['accent'])
-        icon_label.pack(side=tk.LEFT, padx=(0, 10))
-        
-        # Title
-        title_label = tk.Label(title_row, text="All Video Downloader", 
-                              font=('Segoe UI', 24, 'bold'), 
-                              bg=self.colors['secondary'], fg=self.colors['text'])
-        title_label.pack(side=tk.LEFT)
-        
-        # Help and Download buttons on the right
-        button_frame = tk.Frame(title_row, bg=self.colors['secondary'])
-        button_frame.pack(side=tk.RIGHT)
-        
-        # Download folder button
-        folder_btn = tk.Button(button_frame, text="📁", font=('Segoe UI', 16, 'bold'),
-                              bg=self.colors['accent4'], fg='white', bd=0,
-                              relief='flat', padx=12, pady=8,
-                              command=self.browse_folder)
-        folder_btn.pack(side=tk.LEFT, padx=(0, 10))
-        
-        # Add tooltip for folder button
-        self.create_tooltip(folder_btn, "Select download folder")
-        
-        # Path display label next to folder button
-        self.path_display = tk.Label(button_frame, text="📂 Downloads", 
-                                   font=('Segoe UI', 10), 
-                                   bg=self.colors['secondary'], fg=self.colors['text2'],
-                                   wraplength=200, justify=tk.LEFT)
-        self.path_display.pack(side=tk.LEFT, padx=(0, 10))
-        
-        # Download button
-        download_btn = tk.Button(button_frame, text="📥 DOWNLOAD", font=('Segoe UI', 12, 'bold'),
-                                bg=self.colors['accent'], fg='white', bd=0,
-                                relief='flat', padx=20, pady=10,
-                                command=self.start_download)
-        download_btn.pack(side=tk.LEFT)
-        
-        # Progress bar
-        progress_frame = tk.Frame(header_content, bg=self.colors['secondary'])
-        progress_frame.pack(fill=tk.X, pady=(10, 0))
-        
-        # Progress bar background
-        progress_bg = tk.Frame(progress_frame, bg=self.colors['primary'], height=8)
-        progress_bg.pack(fill=tk.X, pady=(5, 0))
-        
-        # Progress bar fill
-        self.storage_fill = tk.Frame(progress_bg, bg=self.colors['accent'], height=8)
+        c = self.colors
+        bar = tk.Frame(parent, bg=c['bg'])
+        bar.pack(fill=tk.X)
+        tk.Label(bar, text="All Video Downloader", font=self.font(22, 'bold'),
+                 bg=c['bg'], fg=c['text']).pack(side=tk.LEFT)
+        tk.Label(bar, text="MP4 & MP3 from any link", font=self.font(12),
+                 bg=c['bg'], fg=c['text2']).pack(side=tk.LEFT, padx=(12, 0), pady=(6, 0))
+        tk.Label(bar, text="by Mert Aydıngüneş", font=self.font(11),
+                 bg=c['bg'], fg=c['text3']).pack(side=tk.RIGHT, pady=(6, 0))
 
-        # Storage info
-        self.storage_label = tk.Label(progress_frame, text="",
-                                font=('Segoe UI', 10),
-                                bg=self.colors['secondary'], fg=self.colors['text2'])
-        self.storage_label.pack(anchor=tk.W, pady=(5, 0))
+    def create_left_panel(self, parent):
+        c = self.colors
+        panel = tk.Frame(parent, bg=c['bg'])
 
-        # Refresh free space whenever the output folder changes
+        box = self.card(panel, "Video URL")
+        url_entry = self.entry(box, self.url_var)
+        url_entry.pack(fill=tk.X, ipady=9)
+        self.create_context_menu(url_entry)
+
+        box = self.card(panel, "Format")
+        row = tk.Frame(box, bg=c['surface'])
+        row.pack(fill=tk.X)
+        self.format_buttons = {}
+        for i, (value, text) in enumerate((("mp4", "MP4  ·  Video"), ("mp3", "MP3  ·  Audio only"))):
+            button = self.choice_button(row, text, lambda v=value: self.select_format(v))
+            button.grid(row=0, column=i, sticky="ew", padx=3)
+            row.columnconfigure(i, weight=1, uniform="fmt")
+            self.format_buttons[value] = button
+
+        box = self.card(panel, "Quality")
+        self.quality_label = box.winfo_children()[0]
+        self.quality_grid = tk.Frame(box, bg=c['surface'])
+        self.quality_grid.pack(fill=tk.X)
+        self.quality_buttons = {}
+        self.select_format("mp4")
+
+        box = self.card(panel, "Save to")
+        row = tk.Frame(box, bg=c['surface'])
+        row.pack(fill=tk.X)
+        self.output_entry = self.entry(row, self.output_path)
+        self.output_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=9, padx=(0, 8))
+        self.create_context_menu(self.output_entry)
+        FlatButton(row, "Browse…", self.browse_folder, c['field'], c['text'], c['border'],
+                   self.font(12), padx=14, pady=9).pack(side=tk.RIGHT)
+        self.storage_label = tk.Label(box, text="", font=self.font(11), bg=c['surface'], fg=c['text2'])
+        self.storage_label.pack(anchor=tk.W, pady=(8, 0))
         self.output_path.trace_add('write', lambda *args: self.update_storage_info())
 
-        # Credits
-        credits_label = tk.Label(header_content, text="Created by Mert Aydıngüneş", 
-                                font=('Segoe UI', 9), 
-                                bg=self.colors['secondary'], fg=self.colors['text2'])
-        credits_label.pack(anchor=tk.E, pady=(10, 0))
-    
-    def create_left_panel(self, parent):
-        """Create the modern left panel with glassmorphic cards"""
-        panel = tk.Frame(parent, bg=self.colors['bg'])
-        
-        # URL input card
-        url_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        url_card.pack(fill=tk.X, pady=(0, 15))
-        
-        url_content = tk.Frame(url_card, bg=self.colors['secondary'])
-        url_content.pack(fill=tk.X, padx=15, pady=15)
-        
-        # URL label
-        url_label = tk.Label(url_content, text="📎 Video URL", 
-                            font=('Segoe UI', 12, 'bold'), 
-                            bg=self.colors['secondary'], fg=self.colors['text'])
-        url_label.pack(anchor=tk.W, pady=(0, 10))
-        
-        # URL entry with right-click context menu
-        url_entry = tk.Entry(url_content, textvariable=self.url_var, 
-                            font=('Segoe UI', 11), bg=self.colors['primary'], 
-                            fg=self.colors['text'], bd=0, relief='flat',
-                            insertbackground=self.colors['accent'])
-        url_entry.pack(fill=tk.X, pady=(0, 10), ipady=12)
-        
-        # Add right-click context menu to URL entry
-        self.create_context_menu(url_entry)
-        
-        # Format selection card
-        format_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        format_card.pack(fill=tk.X, pady=(0, 15))
-        
-        format_content = tk.Frame(format_card, bg=self.colors['secondary'])
-        format_content.pack(fill=tk.X, padx=15, pady=15)
-        
-        # Format label
-        format_label = tk.Label(format_content, text="🎵 Output Format", 
-                               font=('Segoe UI', 12, 'bold'), 
-                               bg=self.colors['secondary'], fg=self.colors['text'])
-        format_label.pack(anchor=tk.W, pady=(0, 15))
-        
-        # Format buttons
-        format_buttons = tk.Frame(format_content, bg=self.colors['secondary'])
-        format_buttons.pack(fill=tk.X)
-        
-        # Store format buttons for state management
-        self.format_buttons = {}
-        
-        # MP4 button
-        mp4_btn = tk.Button(format_buttons, text="🎬 MP4\nVideo + Audio", 
-                           font=('Segoe UI', 10, 'bold'), 
-                           bg=self.colors['accent'], fg='white', bd=0,
-                           relief='flat', padx=20, pady=15,
-                           command=lambda: self.select_format("mp4"))
-        mp4_btn.pack(side=tk.LEFT, padx=(0, 10), fill=tk.X, expand=True)
-        self.format_buttons["mp4"] = mp4_btn
-        
-        # MP3 button
-        mp3_btn = tk.Button(format_buttons, text="🎵 MP3\nAudio Only", 
-                           font=('Segoe UI', 10, 'bold'), 
-                           bg=self.colors['accent3'], fg='white', bd=0,
-                           relief='flat', padx=20, pady=15,
-                           command=lambda: self.select_format("mp3"))
-        mp3_btn.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.format_buttons["mp3"] = mp3_btn
-        
-        # Set initial format selection (but don't call create_quality_buttons yet)
-        self.format_var.set("mp4")  # Set default format
-        
-        # Quality selection card
-        quality_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        quality_card.pack(fill=tk.X, pady=(0, 15))
-        
-        quality_content = tk.Frame(quality_card, bg=self.colors['secondary'])
-        quality_content.pack(fill=tk.X, padx=15, pady=15)
-        
-        # Quality label (will be updated dynamically)
-        self.quality_label = tk.Label(quality_content, text="📺 Video Quality", 
-                                     font=('Segoe UI', 12, 'bold'), 
-                                     bg=self.colors['secondary'], fg=self.colors['text'])
-        self.quality_label.pack(anchor=tk.W, pady=(0, 15))
-        
-        # Quality buttons grid (will be updated dynamically)
-        self.quality_grid = tk.Frame(quality_content, bg=self.colors['secondary'])
-        self.quality_grid.pack(fill=tk.X)
-        
-        # Store quality buttons for state management
-        self.quality_buttons = {}
-        
-        # Create initial quality buttons (after quality_grid is created)
-        self.create_quality_buttons()
-        
-        # Set initial format selection with proper highlighting
-        self.select_format("mp4")
-        
-        # Output path card
-        output_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        output_card.pack(fill=tk.X, pady=(0, 15))
-        
-        output_content = tk.Frame(output_card, bg=self.colors['secondary'])
-        output_content.pack(fill=tk.X, padx=15, pady=15)
-        
-        # Output label
-        output_label = tk.Label(output_content, text="📁 Save Location", 
-                               font=('Segoe UI', 12, 'bold'), 
-                               bg=self.colors['secondary'], fg=self.colors['text'])
-        output_label.pack(anchor=tk.W, pady=(0, 10))
-        
-        # Output entry and browse button
-        output_row = tk.Frame(output_content, bg=self.colors['secondary'])
-        output_row.pack(fill=tk.X)
-        
-        self.output_entry = tk.Entry(output_row, textvariable=self.output_path, 
-                                    font=('Segoe UI', 11), bg=self.colors['primary'], 
-                                    fg=self.colors['text'], bd=0, relief='flat',
-                                    insertbackground=self.colors['accent'])
-        self.output_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10), ipady=12)
-        
-        # Add context menu to output entry too
-        self.create_context_menu(self.output_entry)
-        
-        # Folder selection button with file icon
-        browse_btn = tk.Button(output_row, text="📁", 
-                              font=('Segoe UI', 16, 'bold'), 
-                              bg=self.colors['accent4'], fg='white', bd=0,
-                              relief='flat', padx=15, pady=12,
-                              command=self.browse_folder)
-        browse_btn.pack(side=tk.RIGHT)
-        
-        # Add tooltip for folder button
-        self.create_tooltip(browse_btn, "Select download folder")
-        
-        # Download button
-        self.download_btn = tk.Button(panel, text="🚀 Start Download", 
-                                     font=('Segoe UI', 14, 'bold'), 
-                                     bg=self.colors['accent'], fg='white', bd=0,
-                                     relief='flat', padx=30, pady=20,
-                                     command=self.start_download)
-        self.download_btn.pack(fill=tk.X, pady=(20, 0))
-        
+        self.download_btn = FlatButton(panel, "Download", self.start_download, c['accent'], 'white',
+                                       c['accent_hover'], self.font(14, 'bold'), pady=14)
+        self.download_btn.pack(fill=tk.X, pady=(4, 0))
         return panel
-    
+
     def create_right_panel(self, parent):
-        """Create the modern right panel with preview and logs"""
-        panel = tk.Frame(parent, bg=self.colors['bg'])
-        
-        # Video info preview card
-        preview_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        preview_card.pack(fill=tk.X, pady=(0, 15))
-        
-        preview_content = tk.Frame(preview_card, bg=self.colors['secondary'])
-        preview_content.pack(fill=tk.X, padx=15, pady=15)
-        
-        # Preview label
-        preview_label = tk.Label(preview_content, text="📊 Video Information", 
-                                font=('Segoe UI', 12, 'bold'), 
-                                bg=self.colors['secondary'], fg=self.colors['text'])
-        preview_label.pack(anchor=tk.W, pady=(0, 10))
-        
-        # Video info text
-        self.info_text = tk.Text(preview_content, height=8, wrap=tk.WORD, 
-                                bg=self.colors['primary'], fg=self.colors['text'],
-                                font=('Consolas', 9), state=tk.DISABLED,
-                                insertbackground=self.colors['accent'], bd=0, relief='flat')
-        self.info_text.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
-        
-        # Progress section card
-        progress_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        progress_card.pack(fill=tk.X, pady=(0, 15))
-        
-        progress_content = tk.Frame(progress_card, bg=self.colors['secondary'])
-        progress_content.pack(fill=tk.X, padx=15, pady=15)
-        
-        # Progress label
-        progress_label = tk.Label(progress_content, text="📈 Download Progress", 
-                                 font=('Segoe UI', 12, 'bold'), 
-                                 bg=self.colors['secondary'], fg=self.colors['text'])
-        progress_label.pack(anchor=tk.W, pady=(0, 10))
-        
-        # Progress bar
-        self.progress = ttk.Progressbar(progress_content, mode='indeterminate')
-        self.progress.pack(fill=tk.X, pady=(0, 10))
-        
-        # Status label
-        self.status_label = tk.Label(progress_content, text="Ready to download", 
-                                    font=('Segoe UI', 10), 
-                                    bg=self.colors['secondary'], fg=self.colors['text2'])
+        c = self.colors
+        panel = tk.Frame(parent, bg=c['bg'])
+
+        box = self.card(panel, "Video info")
+        self.info_text = self.text_area(box, height=7)
+        self.info_text.config(state=tk.DISABLED)
+        self.info_text.pack(fill=tk.X)
+
+        box = self.card(panel, "Progress")
+        self.progress = ttk.Progressbar(box, mode='determinate', maximum=100, value=0,
+                                        style='Accent.Horizontal.TProgressbar')
+        self.progress.pack(fill=tk.X, pady=(2, 8))
+        self.status_label = tk.Label(box, text="Ready to download", font=self.font(12),
+                                     bg=c['surface'], fg=c['text2'])
         self.status_label.pack(anchor=tk.W)
-        
-        # Log section card
-        log_card = tk.Frame(panel, bg=self.colors['secondary'], relief='flat', bd=0)
-        log_card.pack(fill=tk.BOTH, expand=True)
-        
-        log_content = tk.Frame(log_card, bg=self.colors['secondary'])
-        log_content.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
-        
-        # Log label
-        log_label = tk.Label(log_content, text="📝 Download Log", 
-                            font=('Segoe UI', 12, 'bold'), 
-                            bg=self.colors['secondary'], fg=self.colors['text'])
-        log_label.pack(anchor=tk.W, pady=(0, 10))
-        
-        # Log text and scrollbar
-        log_container = tk.Frame(log_content, bg=self.colors['secondary'])
-        log_container.pack(fill=tk.BOTH, expand=True)
-        
-        self.log_text = tk.Text(log_container, wrap=tk.WORD, 
-                               bg=self.colors['primary'], fg=self.colors['text'],
-                               font=('Consolas', 9), bd=0, relief='flat',
-                               insertbackground=self.colors['accent'])
-        scrollbar = ttk.Scrollbar(log_container, orient=tk.VERTICAL, command=self.log_text.yview)
+
+        box = self.card(panel, "Log", expand=True)
+        wrap = tk.Frame(box, bg=c['field'])
+        wrap.pack(fill=tk.BOTH, expand=True)
+        self.log_text = self.text_area(wrap)
+        scrollbar = ttk.Scrollbar(wrap, orient=tk.VERTICAL, command=self.log_text.yview,
+                                  style='Dark.Vertical.TScrollbar')
         self.log_text.configure(yscrollcommand=scrollbar.set)
-        
-        # Add context menu to log text
         self.create_context_menu(self.log_text)
-        
-        self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        
+        self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         return panel
-    
+
     def toggle_advanced(self):
         """Toggle advanced settings visibility"""
         # This will be implemented to show/hide advanced options
@@ -458,7 +241,7 @@ class URLConverter:
     def create_context_menu(self, widget):
         """Create right-click context menu for text widgets"""
         context_menu = tk.Menu(widget, tearoff=0, bg=self.colors['secondary'], 
-                              fg=self.colors['text'], font=('Segoe UI', 10))
+                              fg=self.colors['text'], font=self.font(10))
         
         context_menu.add_command(label="📋 Paste", command=lambda: self.paste_text(widget))
         context_menu.add_command(label="✂️ Cut", command=lambda: self.cut_text(widget))
@@ -523,7 +306,7 @@ class URLConverter:
             
             label = tk.Label(tooltip, text=text, 
                            bg=self.colors['primary'], fg=self.colors['text'],
-                           font=('Segoe UI', 9), padx=8, pady=4,
+                           font=self.font(9), padx=8, pady=4,
                            relief='solid', bd=1)
             label.pack()
             
@@ -538,132 +321,34 @@ class URLConverter:
         widget.bind("<Leave>", hide_tooltip)
     
     def create_quality_buttons(self):
-        """Create quality buttons based on current format"""
-        # Clear existing buttons
+        """Rebuild the quality choices for the current format"""
         for widget in self.quality_grid.winfo_children():
             widget.destroy()
         self.quality_buttons.clear()
-        
-        # Get current format
-        current_format = self.format_var.get()
-        
-        if current_format == "mp3":
-            # Audio quality options
-            self.quality_label.config(text="🎵 Audio Quality")
-            qualities = [
-                ("320 kbps", "320k", "High Quality", self.colors['accent']),
-                ("256 kbps", "256k", "Good Quality", self.colors['accent2']),
-                ("192 kbps", "192k", "Medium Quality", self.colors['accent3']),
-                ("128 kbps", "128k", "Standard Quality", self.colors['accent4']),
-                ("96 kbps", "96k", "Low Quality", self.colors['warning']),
-                ("64 kbps", "64k", "Very Low Quality", self.colors['text2'])
-            ]
+        if self.format_var.get() == "mp3":
+            self.quality_label.config(text="AUDIO QUALITY")
+            options = [("320 kbps", "320k"), ("256 kbps", "256k"), ("192 kbps", "192k"),
+                       ("128 kbps", "128k"), ("96 kbps", "96k"), ("64 kbps", "64k")]
         else:
-            # Video quality options - All focused on 1920x1080 (Full HD)
-            self.quality_label.config(text="📺 Video Quality (1920x1080)")
-            qualities = [
-                ("1080p 60fps", "1080p60", "1920x1080 60fps", self.colors['accent']),
-                ("1080p FHD", "1080p", "1920x1080 30fps", self.colors['accent2']),
-                ("1080p High", "1080p_high", "1920x1080 High", self.colors['accent3']),
-                ("1080p Medium", "1080p_med", "1920x1080 Medium", self.colors['accent4']),
-                ("1080p Low", "1080p_low", "1920x1080 Low", self.colors['warning']),
-                ("1080p Auto", "1080p_auto", "1920x1080 Auto", self.colors['text2'])
-            ]
-        
-        # Create buttons
-        for i, (label, value, desc, color) in enumerate(qualities):
-            row = i // 2
-            col = i % 2
-            
-            quality_btn = tk.Button(self.quality_grid, text=f"{label}\n{desc}", 
-                                  font=('Segoe UI', 8, 'bold'), 
-                                  bg=color, fg='white', bd=0,
-                                  relief='flat', padx=10, pady=8,
-                                  command=lambda v=value: self.select_quality(v))
-            quality_btn.grid(row=row, column=col, sticky=tk.W+tk.E, padx=(0, 8), pady=3)
-            self.quality_grid.columnconfigure(col, weight=1)
-            
-            # Store button reference
-            self.quality_buttons[value] = quality_btn
-        
-        # Set initial selection (default to first available quality)
-        if self.quality_buttons:
-            first_quality = list(self.quality_buttons.keys())[0]
-            self.select_quality(first_quality)
-    
+            self.quality_label.config(text="VIDEO QUALITY  ·  1080P")
+            options = [("60 fps", "1080p60"), ("30 fps", "1080p"), ("High", "1080p_high"),
+                       ("Medium", "1080p_med"), ("Low", "1080p_low"), ("Auto", "1080p_auto")]
+        for i, (label, value) in enumerate(options):
+            button = self.choice_button(self.quality_grid, label, lambda v=value: self.select_quality(v))
+            button.grid(row=i // 3, column=i % 3, sticky="ew", padx=3, pady=3)
+            self.quality_grid.columnconfigure(i % 3, weight=1, uniform="q")
+            self.quality_buttons[value] = button
+        self.select_quality(options[0][1])
+
     def select_format(self, format_type):
-        """Select format and update button appearance"""
         self.format_var.set(format_type)
-        
-        # Reset all format buttons
-        for format_name, button in self.format_buttons.items():
-            if format_name == "mp4":
-                button.config(bg=self.colors['accent'], relief='flat', bd=0, padx=20, pady=15)
-            else:
-                button.config(bg=self.colors['accent3'], relief='flat', bd=0, padx=20, pady=15)
-        
-        # Highlight selected format button with enhanced red styling
-        if format_type in self.format_buttons:
-            selected_button = self.format_buttons[format_type]
-            selected_button.config(
-                bg='#FF4444',  # Red background
-                relief='solid', 
-                bd=4,  # Thicker border
-                highlightbackground='#FF4444',  # Bright red
-                highlightcolor='#FF4444',  # Bright red
-                highlightthickness=3,  # Thick highlight
-                font=('Segoe UI', 11, 'bold'),  # Bolder font
-                fg='white',  # White text
-                padx=25,  # More padding
-                pady=18   # More padding
-            )
-        
-        # Update quality buttons based on format
+        self.mark_selected(self.format_buttons, format_type)
         self.create_quality_buttons()
-    
+
     def select_quality(self, quality):
-        """Select quality and update button appearance"""
         self.quality_var.set(quality)
-        
-        # Define original colors for each quality (both video and audio)
-        quality_colors = {
-            # Video qualities - All 1920x1080 focused
-            "1080p60": self.colors['accent'],
-            "1080p": self.colors['accent2'],
-            "1080p_high": self.colors['accent3'],
-            "1080p_med": self.colors['accent4'],
-            "1080p_low": self.colors['warning'],
-            "1080p_auto": self.colors['text2'],
-            # Audio qualities
-            "320k": self.colors['accent'],
-            "256k": self.colors['accent2'],
-            "192k": self.colors['accent3'],
-            "128k": self.colors['accent4'],
-            "96k": self.colors['warning'],
-            "64k": self.colors['text2']
-        }
-        
-        # Reset all quality buttons
-        for quality_name, button in self.quality_buttons.items():
-            original_color = quality_colors.get(quality_name, self.colors['accent'])
-            button.config(bg=original_color, relief='flat', bd=0, padx=10, pady=8)
-        
-        # Highlight selected quality button with enhanced red styling
-        if quality in self.quality_buttons:
-            selected_button = self.quality_buttons[quality]
-            selected_button.config(
-                bg='#FF4444',  # Red background
-                relief='solid', 
-                bd=4,  # Thicker border
-                highlightbackground='#FF4444',  # Bright red
-                highlightcolor='#FF4444',  # Bright red
-                highlightthickness=3,  # Thick highlight
-                font=('Segoe UI', 9, 'bold'),  # Bolder font
-                fg='white',  # White text
-                padx=12,  # More padding
-                pady=10   # More padding
-            )
-    
+        self.mark_selected(self.quality_buttons, quality)
+
     def show_help(self):
         """Show help dialog"""
         help_text = """
@@ -713,14 +398,14 @@ Created by Mert Aydıngüneş
         
         # Title
         title_label = tk.Label(help_frame, text="❓ Help", 
-                              font=('Segoe UI', 18, 'bold'), 
+                              font=self.font(18, 'bold'), 
                               bg=self.colors['secondary'], fg=self.colors['text'])
         title_label.pack(pady=(0, 20))
         
         # Help text
         help_text_widget = tk.Text(help_frame, wrap=tk.WORD, 
                                   bg=self.colors['primary'], fg=self.colors['text'],
-                                  font=('Segoe UI', 10), bd=0, relief='flat',
+                                  font=self.font(10), bd=0, relief='flat',
                                   state=tk.DISABLED)
         help_text_widget.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
         
@@ -730,45 +415,24 @@ Created by Mert Aydıngüneş
         help_text_widget.config(state=tk.DISABLED)
         
         # Close button
-        close_btn = tk.Button(help_frame, text="Close", 
-                             font=('Segoe UI', 12, 'bold'), 
-                             bg=self.colors['accent'], fg='white', bd=0,
-                             relief='flat', padx=30, pady=10,
-                             command=help_window.destroy)
+        close_btn = FlatButton(help_frame, "Close", help_window.destroy, self.colors['accent'], 'white',
+                               self.colors['accent_hover'], self.font(12, 'bold'), padx=30, pady=10)
         close_btn.pack()
         
     def browse_folder(self):
         folder = filedialog.askdirectory(initialdir=self.output_path.get())
         if folder:
             self.output_path.set(folder)
-            self.update_path_display()
             self.save_config()  # Save the selected path
     
-    def update_path_display(self):
-        """Update the path display label with current download path"""
-        current_path = self.output_path.get()
-        if current_path:
-            # Show only the last part of the path for space efficiency
-            if len(current_path) > 30:
-                display_text = f"📂 ...{current_path[-25:]}"
-            else:
-                display_text = f"📂 {current_path}"
-            self.path_display.config(text=display_text)
-        else:
-            self.path_display.config(text="📂 Downloads")
-
     def update_storage_info(self):
-        """Show real free space of the output folder in the header"""
+        """Show real free space of the output folder"""
         try:
             usage = shutil.disk_usage(self.output_path.get())
         except (OSError, ValueError):
             self.storage_label.config(text="")
-            self.storage_fill.place_forget()
             return
         self.storage_label.config(text=format_free_space(usage.free))
-        used_fraction = usage.used / usage.total if usage.total else 0
-        self.storage_fill.place(x=2, y=2, relheight=1, height=-4,
-                                relwidth=used_fraction, width=-4)
 
     def load_config(self):
         """Load saved configuration from file"""
@@ -778,7 +442,6 @@ Created by Mert Aydıngüneş
                     config = json.load(f)
                     if 'output_path' in config:
                         self.output_path.set(config['output_path'])
-                        self.update_path_display()
         except Exception as e:
             print(f"Error loading config: {e}")
     
@@ -1383,7 +1046,7 @@ Available formats:
         self.progress_label = tk.Label(
             self.progress_window,
             text="📥 FFmpeg indiriliyor...",
-            font=('Segoe UI', 12, 'bold'),
+            font=self.font(12, 'bold'),
             fg=self.colors['text'],
             bg=self.colors['bg']
         )
@@ -1402,7 +1065,7 @@ Available formats:
         self.progress_status = tk.Label(
             self.progress_window,
             text="Hazırlanıyor...",
-            font=('Segoe UI', 10),
+            font=self.font(10),
             fg=self.colors['text'],
             bg=self.colors['bg']
         )
